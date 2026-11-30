@@ -40,6 +40,11 @@ RiskRoute/
 ├── dashboard/        # Power BI files
 └── docs/             # diagrams and documentation
 ```
+## Database design
+
+![Database diagram](docs/database_diagram.png)
+
+11 tables in four groups: suppliers & materials, operations (orders, shipments, inventory), the transport network (routes, legs, ports and chokepoints), and risk events linked to network nodes.
 
 ## Roadmap
 
