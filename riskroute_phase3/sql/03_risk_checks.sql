@@ -51,3 +51,22 @@ SELECT re.title, re.country_code, sup.supplier_name, re.severity
 FROM risk_events re
 JOIN suppliers sup ON sup.country_code = re.country_code
 ORDER BY re.severity DESC;
+
+-- 6. PREVIEW OF PHASE 4: our moving or planned shipments whose route
+--    passes through a place with an active risk event
+
+SELECT m.material_id, m.material_name, m.criticality,
+       ROUND(i.on_hand_qty / i.avg_daily_consumption, 1) AS days_of_stock,
+       COUNT(DISTINCT s.shipment_id) AS exposed_shipments,
+       COUNT(DISTINCT en.node_id)    AS risky_places_on_route,
+       COUNT(DISTINCT re.event_id)   AS risk_events
+FROM risk_events re
+JOIN event_nodes en     ON en.event_id = re.event_id
+JOIN route_legs rl      ON rl.to_node_id = en.node_id
+JOIN shipments s        ON s.route_id  = rl.route_id
+JOIN purchase_orders po ON po.po_id    = s.po_id
+JOIN materials m        ON m.material_id = po.material_id
+JOIN inventory i        ON i.material_id = m.material_id
+WHERE s.status IN ('planned', 'in_transit', 'delayed')
+GROUP BY m.material_id, m.material_name, m.criticality, days_of_stock
+ORDER BY m.criticality, days_of_stock;
