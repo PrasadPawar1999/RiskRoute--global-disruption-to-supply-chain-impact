@@ -34,7 +34,14 @@ FILE_URL = "http://data.gdeltproject.org/events/{day}.export.CSV.zip"
 HEADERS = {"User-Agent": "RiskRoute/0.1 (supply chain risk portfolio project)"}
 
 # How close an event must be to count as "at" a node (km)
-RADIUS_KM = {"chokepoint": 250, "port": 75, "rail_hub": 100, "border": 100}
+RADIUS_KM = {"chokepoint": 150, "port": 50, "rail_hub": 75, "border": 75}
+
+# Narrow European straits sit next to big cities (London, Paris, Copenhagen...):
+# a wide radius would count ordinary city news as "shipping risk".
+NODE_RADIUS_KM = {
+    "CP_DOVER": 30, "CP_DANISH": 40, "CP_GIB": 40, "CP_DARDANELLES": 40,
+    "CP_BAB": 250, "CP_MALACCA": 200, "CP_TAIWAN": 200,
+}
 
 MIN_EVENTS = 3      # fewer than this near a place = noise
 
@@ -72,7 +79,9 @@ def categorise(root_code: str, event_code: str) -> str | None:
     """Map a CAMEO event to one of our categories (or None = not relevant)."""
     if event_code.startswith("163"):          # impose embargo, boycott, sanctions
         return "sanction"
-    if root_code in ("18", "19", "20"):       # assault, fight, mass violence
+    # 19 = fight (military force), 20 = mass violence.
+    # 18 = "assault" is left out: in practice it is mostly crime and police news.
+    if root_code in ("19", "20"):
         return "conflict"
     if root_code == "14":                     # protest, incl. strikes (143)
         return "strike"
@@ -95,7 +104,7 @@ def nearby_nodes(lat: float, lon: float, nodes: list[dict]) -> list[dict]:
         n for n in nodes
         if n["node_type"] in RADIUS_KM and n["latitude"] is not None
         and distance_km(lat, lon, float(n["latitude"]), float(n["longitude"]))
-        <= RADIUS_KM[n["node_type"]]
+        <= NODE_RADIUS_KM.get(n["node_id"], RADIUS_KM[n["node_type"]])
     ]
 
 
@@ -193,6 +202,23 @@ def to_events(groups: dict, nodes: list[dict], end_day: date) -> list[dict]:
     return events
 
 
+def remove_old_signals(end_day: date):
+    """Delete this source's signals for end_day, so places that no longer
+    qualify (e.g. after changing the filters) don't linger from an earlier run."""
+    from sqlalchemy import text
+
+    from db import get_engine
+    key = {"pattern": f"%_{end_day.isoformat()}"}
+    with get_engine().begin() as conn:
+        conn.execute(text("""
+            DELETE FROM event_nodes WHERE event_id IN (
+                SELECT event_id FROM risk_events
+                WHERE source = 'GDELT_EVENTS' AND source_event_id LIKE :pattern)"""), key)
+        conn.execute(text("""
+            DELETE FROM risk_events
+            WHERE source = 'GDELT_EVENTS' AND source_event_id LIKE :pattern"""), key)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--days", type=int, default=3)
@@ -205,7 +231,9 @@ def main():
         print("❌ No files downloaded. Check your internet connection and try again.")
         return
 
-    events = to_events(groups, nodes, max(days_read))
+    end_day = max(days_read)
+    remove_old_signals(end_day)
+    events = to_events(groups, nodes, end_day)
     saved = save_events(events)
 
     print(f"\n✅ Saved {saved} risk signals from GDELT events")
